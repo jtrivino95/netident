@@ -25,6 +25,10 @@ import {TrafficMonitor, formatBytes, formatRate, formatRatePair} from './traffic
 import {pingHost} from './probe.js';
 import {runSpeedTest} from './speedtest.js';
 import {getDeviceName} from './hostInfo.js';
+import {detectCustomVpns} from './customVpn.js';
+
+// FortiClient and Netskope do not emit NetworkManager signals, so poll them.
+const CUSTOM_VPN_POLL_SECONDS = 10;
 
 const PROBE_INTERVAL_OPEN_SECONDS = 15;
 const PROBE_INTERVAL_CLOSED_SECONDS = 60;
@@ -194,6 +198,11 @@ class NetIdentIndicator extends PanelMenu.Button {
         this._deviceName = null;
         this._vpnActive = false;
         this._vpnWasActive = null;
+        this._customVpns = [];
+        this._customVpnTimerId = null;
+        this._customVpnCancellable = new Gio.Cancellable();
+        this._checkingCustomVpn = false;
+        this._offline = false;
         this._tailscaleActive = false;
         this._panelShowsStatus = true;
         this._alertActive = false;
@@ -244,6 +253,8 @@ class NetIdentIndicator extends PanelMenu.Button {
             else
                 this._onMenuClosed();
         }, this);
+
+        this._startCustomVpnTimer();
     }
 
     // --- Panel -----------------------------------------------------------
@@ -298,8 +309,8 @@ class NetIdentIndicator extends PanelMenu.Button {
         if (this._settings.get_boolean('show-vpn-icon-in-panel')) {
             if (this._vpnActive) {
                 this._vpnIcon.gicon = null;
-                this._vpnIcon.icon_name = 'network-vpn-symbolic';
-                this._vpnIcon.style_class = 'system-status-icon';
+                this._vpnIcon.icon_name = 'changes-prevent-symbolic';
+                this._vpnIcon.style_class = 'system-status-icon netident-vpn-on';
             } else if (this._tailscaleActive) {
                 this._vpnIcon.icon_name = '';
                 this._vpnIcon.gicon = Gio.icon_new_for_string(
@@ -742,6 +753,7 @@ class NetIdentIndicator extends PanelMenu.Button {
             this._session.abort();
             this._showLoading();
         } else if (state === NetworkStatus.ACTIVE) {
+            this._offline = false;
             this._refresh();
         } else if (state === NetworkStatus.INACTIVE) {
             this._showOffline();
@@ -755,6 +767,7 @@ class NetIdentIndicator extends PanelMenu.Button {
 
     _showOffline() {
         this._showStatusIcon('network-offline-symbolic');
+        this._offline = true;
         this._vpnActive = false;
         this._tailscaleActive = false;
         this._titleLabel.text = _('No connection');
@@ -764,7 +777,12 @@ class NetIdentIndicator extends PanelMenu.Button {
         this._stopProbeTimer();
     }
 
-    async _refresh(silent = false) {
+    /**
+     * @param {boolean} silent - keep the panel as is while loading
+     * @param {string[]|null} customVpns - already detected FortiClient /
+     *   Netskope state, or null to detect it as part of this refresh
+     */
+    async _refresh(silent = false, customVpns = null) {
         if (this._refreshing)
             return;
         this._refreshing = true;
@@ -773,17 +791,19 @@ class NetIdentIndicator extends PanelMenu.Button {
             this._showLoading();
         this._stopRefreshTimer();
 
-        const [ipResult, tailscaleResult, deviceName] = await Promise.all([
+        const [ipResult, tailscaleResult, deviceName, detectedVpns] = await Promise.all([
             fetchExternalIp(this._session),
             getTailscaleStatus(),
             getDeviceName(),
+            customVpns ?? detectCustomVpns(this._customVpnCancellable),
         ]);
 
         if (!this._settings)
             return;
 
         const client = this._nm.client;
-        this._connInfo = client ? gatherConnectionInfo(client) : null;
+        this._customVpns = detectedVpns;
+        this._connInfo = this._mergeCustomVpns(client ? gatherConnectionInfo(client) : null);
         this._device = client ? getPrimaryDeviceInfo(client) : null;
         this._proxyInfo = getProxySettings();
         this._tailscale = tailscaleResult;
@@ -808,6 +828,61 @@ class NetIdentIndicator extends PanelMenu.Button {
         if (!this._probeTimerId)
             this._startProbeTimer();
         this._refreshing = false;
+    }
+
+    /**
+     * Fold FortiClient / Netskope into the NetworkManager connection info so
+     * the panel icon and the VPN row treat them like any other VPN.
+     */
+    _mergeCustomVpns(connInfo) {
+        const custom = this._customVpns;
+        if (custom.length === 0)
+            return connInfo;
+
+        connInfo ??= {connections: [], vpnActive: false, vpnName: null};
+        const names = connInfo.vpnActive && connInfo.vpnName
+            ? [connInfo.vpnName, ...custom]
+            : custom;
+        connInfo.vpnActive = true;
+        connInfo.vpnName = names.join(', ');
+        return connInfo;
+    }
+
+    async _checkCustomVpns() {
+        if (this._checkingCustomVpn || this._refreshing || this._offline)
+            return;
+        this._checkingCustomVpn = true;
+
+        try {
+            const detected = await detectCustomVpns(this._customVpnCancellable);
+            if (!this._settings || this._offline)
+                return;
+            if (detected.join('\n') === this._customVpns.join('\n'))
+                return;
+
+            // A VPN going up or down usually changes the public IP as well,
+            // so do a full silent refresh with the state we just detected.
+            this._refresh(true, detected);
+        } finally {
+            this._checkingCustomVpn = false;
+        }
+    }
+
+    _startCustomVpnTimer() {
+        this._stopCustomVpnTimer();
+        this._customVpnTimerId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT,
+            CUSTOM_VPN_POLL_SECONDS, () => {
+                this._checkCustomVpns().catch(e =>
+                    console.error(`NetIdent: custom VPN check failed: ${e}`));
+                return GLib.SOURCE_CONTINUE;
+            });
+    }
+
+    _stopCustomVpnTimer() {
+        if (this._customVpnTimerId) {
+            GLib.source_remove(this._customVpnTimerId);
+            this._customVpnTimerId = null;
+        }
     }
 
     _trackPublicIp() {
@@ -1597,6 +1672,9 @@ class NetIdentIndicator extends PanelMenu.Button {
     }
 
     disable() {
+        this._stopCustomVpnTimer();
+        this._customVpnCancellable.cancel();
+        this._customVpnCancellable = null;
         this._stopRefreshTimer();
         this._stopProbeTimer();
         this._stopPeerProbes();

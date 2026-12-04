@@ -32,14 +32,14 @@ src/
     netident.png
     tailscale-symbolic.svg
 dist/                     Build output (ignored by git)
-  netident@compilesoftware.nl.zip
+  netident-corp@local.zip
 ```
 
 ## Build and install
 
 ```bash
 make install
-gnome-extensions enable netident@compilesoftware.nl
+gnome-extensions enable netident-corp@local
 ```
 
 On Wayland, you must log out and back in for GNOME Shell to load new extension code. There is no way around this.
@@ -52,7 +52,7 @@ On Wayland, you must log out and back in for GNOME Shell to load new extension c
 | `make install` | Compile schemas and install to ~/.local/share/gnome-shell/extensions |
 | `make enable`  | Enable the extension                          |
 | `make disable` | Disable the extension                         |
-| `make zip`     | Build `dist/netident@compilesoftware.nl.zip` for extensions.gnome.org |
+| `make zip`     | Build `dist/netident-corp@local.zip` for extensions.gnome.org |
 | `make logs`    | Show recent GNOME Shell logs for this extension |
 | `make uninstall` | Disable and remove the extension            |
 | `make info`    | Show extension status                         |
@@ -93,7 +93,7 @@ Stylesheets: GNOME Shell 50 loads `stylesheet-dark.css` or `stylesheet-light.css
 
 1. Run `./build.sh major`, `./build.sh minor` or `./build.sh patch`. This bumps `version-name` (SemVer) and `version` (integer, required by GNOME) in `src/metadata.json` and builds the zip.
 2. Commit the version change.
-3. Upload `dist/netident@compilesoftware.nl.zip` at https://extensions.gnome.org
+3. Upload `dist/netident-corp@local.zip` at https://extensions.gnome.org
 4. Wait for review (usually a few days)
 
 Run `./build.sh` without an argument to build the zip with the current version.

@@ -1,7 +1,7 @@
 {
-  "name": "NetIdent",
-  "description": "Network identity indicator showing external IP, VPN status, Tailscale, DNS, routing, and all active connections.",
-  "uuid": "netident@compilesoftware.nl",
+  "name": "NetIdent (Corp VPN)",
+  "description": "Network identity indicator showing external IP, VPN status, Tailscale, FortiClient, Netskope, DNS, routing, and all active connections.",
+  "uuid": "netident-corp@local",
   "gettext-domain": "netident",
   "settings-schema": "org.gnome.shell.extensions.netident",
   "version": 6,

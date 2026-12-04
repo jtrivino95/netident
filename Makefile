@@ -1,6 +1,8 @@
-.PHONY: all clean install enable disable uninstall info schemas test zip logs
+.PHONY: all clean install enable disable uninstall info schemas test zip pack install-zip logs
 
-UUID = netident@compilesoftware.nl
+# Corporate fork: a distinct UUID so extensions.gnome.org updates of the
+# upstream NetIdent (netident@compilesoftware.nl) never overwrite it.
+UUID = netident-corp@local
 SRC = src
 DIST = dist
 INSTALLBASE = $(HOME)/.local/share/gnome-shell/extensions
@@ -16,7 +18,7 @@ all: schemas
 
 clean:
 	rm -f $(SRC)/schemas/gschemas.compiled
-	rm -rf $(DIST)/_build $(DIST)/$(UUID).zip
+	rm -rf $(DIST)/_build $(DIST)/_pack $(DIST)/$(UUID).zip $(DIST)/$(UUID).shell-extension.zip
 
 schemas: $(SRC)/schemas/gschemas.compiled
 
@@ -64,6 +66,32 @@ zip:
 	cd $(DIST)/_build && zip -qr ../$(UUID).zip .
 	@rm -rf $(DIST)/_build
 	@echo "Created $(DIST)/$(UUID).zip"
+
+# Package with the official tool. gnome-extensions pack picks up
+# extension.js, prefs.js, metadata.json, stylesheet.css and the schema XML; every other module (customVpn.js included) must be listed
+# as --extra-source.
+EXTRA_JS = $(filter-out extension.js prefs.js,$(notdir $(wildcard $(SRC)/*.js)))
+PACK_ZIP = $(DIST)/$(UUID).shell-extension.zip
+
+pack: schemas
+	@rm -rf $(DIST)/_pack $(PACK_ZIP)
+	@mkdir -p $(DIST)/_pack
+	cp -r $(SRC)/. $(DIST)/_pack/
+	cp $(SRC)/stylesheet-dark.css $(DIST)/_pack/stylesheet.css
+	cd $(DIST)/_pack && gnome-extensions pack --force --out-dir=.. \
+		$(foreach f,$(EXTRA_JS),--extra-source=$(f)) \
+		--extra-source=stylesheet-dark.css \
+		--extra-source=stylesheet-light.css \
+		--extra-source=icons
+	@# Newer gnome-extensions pack no longer bundles compiled schemas; add
+	@# them so the zip also works on shells that do not compile on install.
+	cd $(DIST)/_pack && zip -q ../$(UUID).shell-extension.zip schemas/gschemas.compiled
+	@rm -rf $(DIST)/_pack
+	@echo "Created $(PACK_ZIP)"
+
+install-zip: pack
+	gnome-extensions install --force $(PACK_ZIP)
+	@echo "Installed $(UUID). Log out and back in (Wayland) before 'make enable'."
 
 logs:
 	journalctl -b /usr/bin/gnome-shell --no-pager 2>/dev/null | grep -i "netident" | tail -30 || echo "No netident logs found"

@@ -42,7 +42,7 @@ GNOME Shell 45, 46, 47, 48, 49, 50, 51
 Open via the gear icon in the popup, or:
 
 ```bash
-gnome-extensions prefs netident@compilesoftware.nl
+gnome-extensions prefs netident-corp@local
 ```
 
 - Panel position (left, center, right)
